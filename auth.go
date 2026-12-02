@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 
 	"github.com/IBM/turbonomic-go-client/logging"
@@ -130,14 +131,19 @@ func clientAuth(authreq *AuthRequest, logConfig logging.LoggerConfig) (*Client, 
 func setAuthParams(authreq AuthRequest) (urlPath string, payload *strings.Reader, err error) {
 	if (authreq.username) != "" && (authreq.password != "") {
 		urlPath = "https://" + authreq.hostname + authreq.basePath + "/login"
-		payload = strings.NewReader("username=" + authreq.username + "&password=" + authreq.password)
+		data := url.Values{}
+		data.Set("username", authreq.username)
+		data.Set("password", authreq.password)
+		payload = strings.NewReader(data.Encode())
 	} else if (authreq.oAuthCreds.Role.String() != "") &&
 		(authreq.oAuthCreds.ClientId != "") &&
 		(authreq.oAuthCreds.ClientSecret != "") {
 
 		urlPath = "https://" + authreq.hostname + "/oauth2/token"
-		payload = strings.NewReader("grant_type=" + "client_credentials" +
-			"&scope=role:" + authreq.oAuthCreds.Role.String())
+		data := url.Values{}
+		data.Set("grant_type", "client_credentials")
+		data.Set("scope", "role:"+authreq.oAuthCreds.Role.String())
+		payload = strings.NewReader(data.Encode())
 	} else {
 		return "", nil, errors.New("please provide valid credentials; username/password or oauth2")
 	}
@@ -166,10 +172,12 @@ func buildAuthRequest(authreq *AuthRequest, urlPath string, payload *strings.Rea
 }
 
 func buildOAuthPostRequest(authreq *AuthRequest, urlPath string) (*http.Request, error) {
-	payload := strings.NewReader("grant_type=client_credentials" +
-		"&scope=role:" + authreq.oAuthCreds.Role.String() +
-		"&client_id=" + authreq.oAuthCreds.ClientId +
-		"&client_secret=" + authreq.oAuthCreds.ClientSecret)
+	data := url.Values{}
+	data.Set("grant_type", "client_credentials")
+	data.Set("scope", "role:"+authreq.oAuthCreds.Role.String())
+	data.Set("client_id", authreq.oAuthCreds.ClientId)
+	data.Set("client_secret", authreq.oAuthCreds.ClientSecret)
+	payload := strings.NewReader(data.Encode())
 
 	req, err := http.NewRequest("POST", urlPath, payload)
 	if err != nil {

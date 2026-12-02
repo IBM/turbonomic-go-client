@@ -151,6 +151,7 @@ func NewClient(clientParams *ClientParameters, options ...logging.LoggingOption)
 
 	customTransport := http.DefaultTransport.(*http.Transport).Clone()
 	if clientParams.Skipverify {
+		logConfig.Logger.Info(logConfig.Ctx, "WARNING: TLS certificate verification is disabled; credentials may be exposed to a man-in-the-middle")
 		customTransport.TLSClientConfig = &tls.Config{InsecureSkipVerify: clientParams.Skipverify}
 	}
 
@@ -172,6 +173,16 @@ func NewClient(clientParams *ClientParameters, options ...logging.LoggingOption)
 			Jar:       jar,
 			Timeout:   time.Minute,
 			Transport: customTransport,
+			// Never follow a redirect away from HTTPS, which would resend credentials in clear text.
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if req.URL.Scheme != "https" {
+					return errors.New("refusing to follow redirect to non-HTTPS URL")
+				}
+				if len(via) >= 10 {
+					return errors.New("stopped after 10 redirects")
+				}
+				return nil
+			},
 		},
 		apiInfo: clientParams.ApiInfo,
 	}

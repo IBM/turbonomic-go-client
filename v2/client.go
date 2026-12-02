@@ -20,6 +20,7 @@ package v2
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/cookiejar"
@@ -29,7 +30,25 @@ import (
 	"github.com/IBM/turbonomic-go-client/logging"
 )
 
-// ClientParameters contains the configuration for creating a Turbonomic client
+// bearerTransport is an http.RoundTripper that injects a static OAuth bearer
+// token into every outgoing request. It is installed on the http.Client after
+// a successful OAuth authentication so all subsequent API calls are authorized.
+type bearerTransport struct {
+	wrapped http.RoundTripper
+	token   string
+}
+
+func (t *bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	r := req.Clone(req.Context())
+	r.Header.Set("Authorization", "Bearer "+t.token)
+	wrapped := t.wrapped
+	if wrapped == nil {
+		wrapped = http.DefaultTransport
+	}
+	return wrapped.RoundTrip(r)
+}
+
+// ClientParameters holds the configuration required to create a Turbonomic API client.
 type ClientParameters struct {
 	Hostname   string
 	Username   string
@@ -39,20 +58,21 @@ type ClientParameters struct {
 	ApiInfo    ApiInfo
 }
 
-// OAuthCreds contains OAuth 2.0 credentials
+// OAuthCreds holds the OAuth 2.0 client credentials used for authentication.
 type OAuthCreds struct {
 	ClientId     string
 	ClientSecret string
 	Role         string
 }
 
-// ApiInfo contains API metadata
+// ApiInfo carries metadata about the calling application, sent as the User-Agent header.
 type ApiInfo struct {
-	ApiOrigin string // e.g., "terraform-provider"
-	Version   string // e.g., "1.0.0"
+	ApiOrigin string
+	Version   string
 }
 
-// Client wraps the generated API client with authentication and session management
+// Client wraps the generated Turbonomic API client with authentication and
+// session management.
 type Client struct {
 	// Generated API client
 	api *generated.Client
@@ -67,7 +87,10 @@ type Client struct {
 	ctx     context.Context
 }
 
-// NewClient creates a new Turbonomic API client with authentication
+// NewClient creates an authenticated Turbonomic API client. It establishes a
+// session using the credentials in params, then returns a Client ready to make
+// API calls. For OAuth flows, every subsequent request automatically carries
+// the bearer token via the HTTP transport.
 func NewClient(params *ClientParameters) (*Client, error) {
 	if params == nil {
 		return nil, fmt.Errorf("client parameters cannot be nil")
@@ -75,15 +98,28 @@ func NewClient(params *ClientParameters) (*Client, error) {
 
 	logConfig := logging.SetLogConfig(nil)
 
-	// Create HTTP client with cookie jar for session management
 	jar, err := cookiejar.New(nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create cookie jar: %w", err)
 	}
 
+	if params.Skipverify {
+		logConfig.Logger.Info(logConfig.Ctx, "WARNING: TLS certificate verification is disabled; credentials may be exposed to a man-in-the-middle")
+	}
+
 	httpClient := &http.Client{
 		Jar:     jar,
 		Timeout: 60 * time.Second,
+		// Never follow a redirect away from HTTPS, which would resend credentials in clear text.
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if req.URL.Scheme != "https" {
+				return errors.New("refusing to follow redirect to non-HTTPS URL")
+			}
+			if len(via) >= 10 {
+				return errors.New("stopped after 10 redirects")
+			}
+			return nil
+		},
 		Transport: &http.Transport{
 			TLSClientConfig: &tls.Config{
 				InsecureSkipVerify: params.Skipverify,
@@ -91,12 +127,19 @@ func NewClient(params *ClientParameters) (*Client, error) {
 		},
 	}
 
-	// Build base URL
 	baseURL := fmt.Sprintf("https://%s/api/v3", params.Hostname)
 
-	// Authenticate and get session
-	if err := authenticate(httpClient, baseURL, params, logConfig); err != nil {
+	token, err := authenticate(httpClient, baseURL, params, logConfig)
+	if err != nil {
 		return nil, fmt.Errorf("authentication failed: %w", err)
+	}
+	if token != "" {
+		httpClient.Transport = &bearerTransport{
+			wrapped: httpClient.Transport,
+			token:   token,
+		}
+	} else {
+		logConfig.Logger.Debug(logConfig.Ctx, "token is empty, skipping bearer transport configuration")
 	}
 
 	apiClient, err := generated.NewClient(baseURL, generated.WithHTTPClient(httpClient))
@@ -116,8 +159,10 @@ func NewClient(params *ClientParameters) (*Client, error) {
 	return client, nil
 }
 
-// NewClientWithHTTPClient creates a new Turbonomic API client using an existing authenticated HTTP client
-// This is useful when you want to reuse an existing session from another client
+// NewClientWithHTTPClient creates a Turbonomic API client that reuses an
+// already-authenticated http.Client. The caller is responsible for ensuring
+// the provided client carries the necessary credentials (e.g. a bearer token
+// transport or a session cookie jar).
 func NewClientWithHTTPClient(httpClient *http.Client, hostname string, apiInfo ApiInfo) (*Client, error) {
 	if httpClient == nil {
 		return nil, fmt.Errorf("HTTP client cannot be nil")
@@ -125,10 +170,8 @@ func NewClientWithHTTPClient(httpClient *http.Client, hostname string, apiInfo A
 
 	logConfig := logging.SetLogConfig(nil)
 
-	// Build base URL
 	baseURL := fmt.Sprintf("https://%s/api/v3", hostname)
 
-	// Create the generated API client with the provided HTTP client
 	apiClient, err := generated.NewClient(baseURL, generated.WithHTTPClient(httpClient))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create API client: %w", err)
@@ -146,8 +189,8 @@ func NewClientWithHTTPClient(httpClient *http.Client, hostname string, apiInfo A
 	return client, nil
 }
 
-// GetAPIClient returns the underlying generated API client for direct access
-// Use this when you need to call API methods not yet wrapped by this package
+// GetAPIClient returns the underlying generated API client for direct access to
+// API methods not yet wrapped by this package.
 func (c *Client) GetAPIClient() *generated.Client {
 	return c.api
 }
