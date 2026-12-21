@@ -24,23 +24,25 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/cookiejar"
+	"strings"
 	"time"
 
 	"github.com/IBM/turbonomic-go-client/api/generated"
 	"github.com/IBM/turbonomic-go-client/logging"
 )
 
-// bearerTransport is an http.RoundTripper that injects a static OAuth bearer
-// token into every outgoing request. It is installed on the http.Client after
-// a successful OAuth authentication so all subsequent API calls are authorized.
-type bearerTransport struct {
+// headerTransport is an http.RoundTripper that injects static headers (such as
+// Authorization bearer tokens and User-Agent) into every outgoing request.
+type headerTransport struct {
 	wrapped http.RoundTripper
-	token   string
+	headers map[string]string
 }
 
-func (t *bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (t *headerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	r := req.Clone(req.Context())
-	r.Header.Set("Authorization", "Bearer "+t.token)
+	for k, v := range t.headers {
+		r.Header.Set(k, v)
+	}
 	wrapped := t.wrapped
 	if wrapped == nil {
 		wrapped = http.DefaultTransport
@@ -127,19 +129,30 @@ func NewClient(params *ClientParameters) (*Client, error) {
 		},
 	}
 
-	baseURL := fmt.Sprintf("https://%s/api/v3", params.Hostname)
+	hostname := strings.TrimPrefix(params.Hostname, "https://")
+	hostname = strings.TrimPrefix(hostname, "http://")
+	hostname = strings.TrimRight(hostname, "/")
+	baseURL := fmt.Sprintf("https://%s/api/v3", hostname)
 
 	token, err := authenticate(httpClient, baseURL, params, logConfig)
 	if err != nil {
 		return nil, fmt.Errorf("authentication failed: %w", err)
 	}
+
+	headers := make(map[string]string)
 	if token != "" {
-		httpClient.Transport = &bearerTransport{
-			wrapped: httpClient.Transport,
-			token:   token,
-		}
+		headers["Authorization"] = "Bearer " + token
 	} else {
 		logConfig.Logger.Debug(logConfig.Ctx, "token is empty, skipping bearer transport configuration")
+	}
+	if params.ApiInfo.ApiOrigin != "" {
+		headers["User-Agent"] = params.ApiInfo.ApiOrigin + "/" + params.ApiInfo.Version
+	}
+	if len(headers) > 0 {
+		httpClient.Transport = &headerTransport{
+			wrapped: httpClient.Transport,
+			headers: headers,
+		}
 	}
 
 	apiClient, err := generated.NewClient(baseURL, generated.WithHTTPClient(httpClient))
@@ -170,7 +183,19 @@ func NewClientWithHTTPClient(httpClient *http.Client, hostname string, apiInfo A
 
 	logConfig := logging.SetLogConfig(nil)
 
-	baseURL := fmt.Sprintf("https://%s/api/v3", hostname)
+	if apiInfo.ApiOrigin != "" {
+		httpClient.Transport = &headerTransport{
+			wrapped: httpClient.Transport,
+			headers: map[string]string{
+				"User-Agent": apiInfo.ApiOrigin + "/" + apiInfo.Version,
+			},
+		}
+	}
+
+	h := strings.TrimPrefix(hostname, "https://")
+	h = strings.TrimPrefix(h, "http://")
+	h = strings.TrimRight(h, "/")
+	baseURL := fmt.Sprintf("https://%s/api/v3", h)
 
 	apiClient, err := generated.NewClient(baseURL, generated.WithHTTPClient(httpClient))
 	if err != nil {

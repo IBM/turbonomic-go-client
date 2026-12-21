@@ -86,7 +86,7 @@ func StyleParamWithOptions(style string, explode bool, paramName string, value i
 
 	// Things may be passed in by pointer, we need to dereference, so return
 	// error on nil.
-	if t.Kind() == reflect.Ptr {
+	if t.Kind() == reflect.Pointer {
 		if v.IsNil() {
 			return "", fmt.Errorf("value is a nil pointer")
 		}
@@ -282,8 +282,16 @@ func styleStruct(style string, explode bool, paramName string, paramLocation Par
 		return s, nil
 	}
 
-	// Otherwise, we need to build a dictionary of the struct's fields. Each
-	// field may only be a primitive value.
+	fieldDict, err := structFieldDict(paramName, value)
+	if err != nil {
+		return "", err
+	}
+	return processFieldDict(style, explode, paramName, paramLocation, allowReserved, fieldDict)
+}
+
+// structFieldDict flattens a struct into a dictionary of its property names
+// and stringified values. Each field may only be a primitive value.
+func structFieldDict(paramName string, value interface{}) (map[string]string, error) {
 	v := reflect.ValueOf(value)
 	t := reflect.TypeOf(value)
 	fieldDict := make(map[string]string)
@@ -304,17 +312,16 @@ func styleStruct(style string, explode bool, paramName string, paramLocation Par
 		f := v.Field(i)
 
 		// Unset optional fields will be nil pointers, skip over those.
-		if f.Type().Kind() == reflect.Ptr && f.IsNil() {
+		if f.Type().Kind() == reflect.Pointer && f.IsNil() {
 			continue
 		}
 		str, err := primitiveToString(f.Interface())
 		if err != nil {
-			return "", fmt.Errorf("error formatting '%s': %w", paramName, err)
+			return nil, fmt.Errorf("error formatting '%s': %w", paramName, err)
 		}
 		fieldDict[fieldName] = str
 	}
-
-	return processFieldDict(style, explode, paramName, paramLocation, allowReserved, fieldDict)
+	return fieldDict, nil
 }
 
 func styleMap(style string, explode bool, paramName string, paramLocation ParamLocation, allowReserved bool, value interface{}) (string, error) {
@@ -324,17 +331,27 @@ func styleMap(style string, explode bool, paramName string, paramLocation ParamL
 		}
 		return MarshalDeepObject(value, paramName)
 	}
+	fieldDict, err := mapFieldDict(paramName, value)
+	if err != nil {
+		return "", err
+	}
+	return processFieldDict(style, explode, paramName, paramLocation, allowReserved, fieldDict)
+}
+
+// mapFieldDict flattens a map into a dictionary of its keys and stringified
+// values. Each value may only be a primitive.
+func mapFieldDict(paramName string, value interface{}) (map[string]string, error) {
 	v := reflect.ValueOf(value)
 
 	fieldDict := make(map[string]string)
 	for _, fieldName := range v.MapKeys() {
 		str, err := primitiveToString(v.MapIndex(fieldName).Interface())
 		if err != nil {
-			return "", fmt.Errorf("error formatting '%s': %w", paramName, err)
+			return nil, fmt.Errorf("error formatting '%s': %w", paramName, err)
 		}
 		fieldDict[fieldName.String()] = str
 	}
-	return processFieldDict(style, explode, paramName, paramLocation, allowReserved, fieldDict)
+	return fieldDict, nil
 }
 
 func processFieldDict(style string, explode bool, paramName string, paramLocation ParamLocation, allowReserved bool, fieldDict map[string]string) (string, error) {
@@ -491,6 +508,15 @@ func primitiveToString(value interface{}) (string, error) {
 	default:
 		v, ok := value.(fmt.Stringer)
 		if !ok {
+			if kind == reflect.Struct || kind == reflect.Map {
+				// A nested object inside a styled parameter: OpenAPI
+				// style-based serialization is only defined for primitives,
+				// arrays and flat objects, so there is no wire format we
+				// could produce here.
+				return "", fmt.Errorf(
+					"cannot serialize nested object of type %s: style-based parameter serialization ('style'/'schema') is only defined for primitives, arrays, and flat objects; declare the parameter with 'content: application/json' instead, or map the schema to a Go type implementing fmt.Stringer",
+					reflect.TypeOf(value).String())
+			}
 			return "", fmt.Errorf("unsupported type %s", reflect.TypeOf(value).String())
 		}
 
@@ -516,10 +542,7 @@ func escapeParameterName(name string, paramLocation ParamLocation) string {
 func escapeParameterString(value string, paramLocation ParamLocation, allowReserved bool) string {
 	switch paramLocation {
 	case ParamLocationQuery:
-		if allowReserved {
-			return escapeQueryAllowReserved(value)
-		}
-		return url.QueryEscape(value)
+		return DefaultQueryEncoder.EscapeQueryValue(value, allowReserved)
 	case ParamLocationPath:
 		return url.PathEscape(value)
 	default:

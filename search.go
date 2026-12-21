@@ -147,6 +147,23 @@ type SearchResults []struct {
 			CreationTimeStamp int      `json:"creationTimeStamp"`
 			Type              string   `json:"type"`
 		} `json:"virtualMachineAspect"`
+		// VirtualMachineSpecAspect describes a scale group represented as a VirtualMachineSpec
+		// (e.g. a Databricks driver or worker spec). It is only returned when requested through
+		// the "aspect_names" query parameter, for example "virtualMachineSpecAspect".
+		VirtualMachineSpecAspect struct {
+			CloudTierIds                 string `json:"cloudTierIds"`
+			MinSize                      *int   `json:"minSize"`
+			MaxSize                      *int   `json:"maxSize"`
+			DesiredSize                  *int   `json:"desiredSize"`
+			Os                           string `json:"os"`
+			InstanceTemplateName         string `json:"instanceTemplateName"`
+			InstanceTemplateInstanceType string `json:"instanceTemplateInstanceType"`
+			InstanceTemplateVersion      string `json:"instanceTemplateVersion"`
+			ResourceID                   string `json:"resourceId"`
+			AccountID                    string `json:"accountId"`
+			CurrentInstanceCount         *int   `json:"currentInstanceCount"`
+			CreationTimeStamp            int64  `json:"creationTimeStamp"`
+		} `json:"virtualMachineSpecAspect"`
 		VirtualDisksAspect struct {
 			VirtualDisks []struct {
 				UUID        string `json:"uuid"`

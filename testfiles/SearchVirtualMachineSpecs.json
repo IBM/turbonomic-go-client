@@ -1,0 +1,68 @@
+[
+  {
+    "uuid": "74000000000001",
+    "displayName": "etl-cluster [Driver]",
+    "className": "VirtualMachineSpec",
+    "environmentType": "HYBRID",
+    "discoveredBy": {
+      "uuid": "74000000000100",
+      "displayName": "adb-1686791152781839.19.azuredatabricks.net",
+      "category": "Cloud Native",
+      "type": "Databricks Workspace",
+      "readonly": false
+    },
+    "vendorIds": {
+      "adb-1686791152781839.19.azuredatabricks.net": "azure::DATABRICKS::WORKSPACE::1686791152781839::CLUSTER::0101-123456-abcdefgh::DRIVER"
+    },
+    "state": "ACTIVE",
+    "severity": "Minor",
+    "aspects": {
+      "virtualMachineSpecAspect": {
+        "minSize": 1,
+        "maxSize": 1,
+        "desiredSize": 1,
+        "instanceTemplateInstanceType": "Standard_DS4_v2",
+        "currentInstanceCount": 1,
+        "resourceId": "azure::DATABRICKS::WORKSPACE::1686791152781839::CLUSTER::0101-123456-abcdefgh::DRIVER",
+        "accountId": "1686791152781839",
+        "os": "Linux"
+      }
+    },
+    "tags": {
+      "ClusterId": ["0101-123456-abcdefgh"]
+    }
+  },
+  {
+    "uuid": "74000000000002",
+    "displayName": "etl-cluster [Workers]",
+    "className": "VirtualMachineSpec",
+    "environmentType": "HYBRID",
+    "discoveredBy": {
+      "uuid": "74000000000100",
+      "displayName": "adb-1686791152781839.19.azuredatabricks.net",
+      "category": "Cloud Native",
+      "type": "Databricks Workspace",
+      "readonly": false
+    },
+    "vendorIds": {
+      "adb-1686791152781839.19.azuredatabricks.net": "azure::DATABRICKS::WORKSPACE::1686791152781839::CLUSTER::0101-123456-abcdefgh::WORKERS"
+    },
+    "state": "ACTIVE",
+    "severity": "Major",
+    "aspects": {
+      "virtualMachineSpecAspect": {
+        "minSize": 2,
+        "maxSize": 8,
+        "desiredSize": 4,
+        "instanceTemplateInstanceType": "Standard_DS3_v2",
+        "currentInstanceCount": 4,
+        "resourceId": "azure::DATABRICKS::WORKSPACE::1686791152781839::CLUSTER::0101-123456-abcdefgh::WORKERS",
+        "accountId": "1686791152781839",
+        "os": "Linux"
+      }
+    },
+    "tags": {
+      "ClusterId": ["0101-123456-abcdefgh"]
+    }
+  }
+]

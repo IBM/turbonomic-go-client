@@ -35,10 +35,13 @@ output-options:
     - deleteTarget
     - executeOnTarget
     - getEntitiesByTargetUuid
+    # Actions
+    - getActionsByEntityUuid
     # Entities
     - getEntities
     - searchEntities
     - getEntityByUuid
+    - getSearchResults
   # Avoid clashes between generated client response wrapper types (e.g.
   # UpdateClientResponse) and component schema types of the same name.
   # See: https://github.com/oapi-codegen/oapi-codegen#duplicate-types-generated-for-clients-response-object-types

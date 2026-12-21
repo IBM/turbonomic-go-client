@@ -20,6 +20,7 @@ package turboclient
 
 import (
 	"crypto/tls"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -182,6 +183,119 @@ func TestSearchEntityByName(t *testing.T) {
 		assert.Equal(t, "vm-121", searchResults[0].VendorIds["vc1.turbo.com"])
 		assert.Equal(t, 1, len(searchResults))
 	}
+}
+
+func TestSearchEntityByNameWithSearchParameters(t *testing.T) {
+	customTransport := http.DefaultTransport.(*http.Transport).Clone()
+	customTransport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+
+	mockResponse, err := os.ReadFile("./testfiles/SearchEntityByName.json")
+	if err != nil {
+		t.Fatal("error when opening file: ", err)
+	}
+
+	var gotBody SearchDTO
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "POST", r.Method)
+		assert.Equal(t, "/search", r.URL.Path)
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &gotBody)
+
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		if _, err := w.Write(mockResponse); err != nil {
+			t.Errorf("failed to write response: %s", err.Error())
+			t.FailNow()
+		}
+	}))
+	defer ts.Close()
+
+	client := &Client{
+		BaseURL:    ts.URL,
+		HTTPClient: &http.Client{Transport: customTransport},
+	}
+
+	searchResults, err := client.SearchEntityByName(SearchRequest{
+		Name:            "test-vm",
+		EntityType:      "VirtualMachine",
+		EnvironmentType: "ONPREM",
+		CaseSensitive:   true,
+		SearchParameters: map[string]string{
+			"vmsByResourceId": "i-0abc123",
+		},
+	})
+
+	assert.NoError(t, err)
+	assert.Equal(t, 1, len(searchResults))
+
+	// Verify the fixed criteria are present regardless of map iteration order.
+	assert.Equal(t, "AND", gotBody.LogicalOperator)
+	assert.Equal(t, "VirtualMachine", gotBody.ClassName)
+	assert.Equal(t, "ONPREM", gotBody.EnvironmentType)
+
+	findCriteria := func(filterType string) *Criteria {
+		for i := range gotBody.CriteriaList {
+			if gotBody.CriteriaList[i].FilterType == filterType {
+				return &gotBody.CriteriaList[i]
+			}
+		}
+		return nil
+	}
+
+	nameCrit := findCriteria("vmsByName")
+	if assert.NotNil(t, nameCrit, "vmsByName criterion missing") {
+		assert.Equal(t, "EQ", nameCrit.ExpType)
+		assert.Equal(t, "test-vm", nameCrit.ExpVal)
+		assert.True(t, nameCrit.CaseSensitive)
+	}
+
+	extraCrit := findCriteria("vmsByResourceId")
+	if assert.NotNil(t, extraCrit, "vmsByResourceId criterion missing") {
+		assert.Equal(t, "EQ", extraCrit.ExpType)
+		assert.Equal(t, "i-0abc123", extraCrit.ExpVal)
+		assert.False(t, extraCrit.CaseSensitive)
+	}
+
+	assert.Equal(t, 2, len(gotBody.CriteriaList), "expected exactly 2 criteria")
+}
+
+func TestSearchEntityByNameSearchParametersEmptyValueSkipped(t *testing.T) {
+	customTransport := http.DefaultTransport.(*http.Transport).Clone()
+	customTransport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+
+	mockResponse, err := os.ReadFile("./testfiles/SearchEntityByName.json")
+	if err != nil {
+		t.Fatal("error when opening file: ", err)
+	}
+
+	var gotBody SearchDTO
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &gotBody)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		if _, err := w.Write(mockResponse); err != nil {
+			t.Errorf("failed to write response: %s", err.Error())
+			t.FailNow()
+		}
+	}))
+	defer ts.Close()
+
+	client := &Client{
+		BaseURL:    ts.URL,
+		HTTPClient: &http.Client{Transport: customTransport},
+	}
+
+	_, err = client.SearchEntityByName(SearchRequest{
+		Name:       "test-vm",
+		EntityType: "VirtualMachine",
+		// empty value must be skipped
+		SearchParameters: map[string]string{"vmsByResourceId": ""},
+	})
+
+	assert.NoError(t, err)
+	// Only the name criterion should be present; the empty-value entry must be dropped.
+	assert.Equal(t, 1, len(gotBody.CriteriaList), "empty SearchParameters value should be skipped")
 }
 
 func TestSearchEntityByVendorId(t *testing.T) {
@@ -401,4 +515,58 @@ func TestSearchVolumeById(t *testing.T) {
 		assert.Equal(t, "vol-030ba747139817215", searchResults[0].VendorIds["aws-test"])
 		assert.Equal(t, 1, len(searchResults))
 	}
+}
+
+func TestSearchVirtualMachineSpecAspect(t *testing.T) {
+	customTransport := http.DefaultTransport.(*http.Transport).Clone()
+	customTransport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+
+	mockResponse, err := os.ReadFile("./testfiles/SearchVirtualMachineSpecs.json")
+	if err != nil {
+		t.Fatal("error when opening file: ", err)
+	}
+
+	ts := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "POST", r.Method)
+		assert.Equal(t, "/search", r.URL.Path)
+		assert.Equal(t, "virtualMachineSpecAspect", r.URL.Query().Get("aspect_names"))
+
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		if _, err := w.Write(mockResponse); err != nil {
+			t.Errorf("failed to write response: %s", err.Error())
+			t.FailNow()
+		}
+	}))
+	defer ts.Close()
+
+	client := &Client{
+		BaseURL:    ts.URL,
+		HTTPClient: &http.Client{Transport: customTransport},
+	}
+
+	searchResults, err := client.SearchEntities(
+		SearchDTO{
+			CriteriaList:    []Criteria{},
+			LogicalOperator: "AND",
+			ClassName:       "VirtualMachineSpec",
+		},
+		CommonReqParams{QueryParameters: map[string]string{"aspect_names": "virtualMachineSpecAspect"}},
+	)
+
+	assert.NoError(t, err)
+	assert.Equal(t, 2, len(searchResults))
+
+	driver := searchResults[0].Aspects.VirtualMachineSpecAspect
+	assert.Equal(t, "Standard_DS4_v2", driver.InstanceTemplateInstanceType)
+	assert.Equal(t, 1, *driver.MinSize)
+	assert.Equal(t, 1, *driver.MaxSize)
+
+	workers := searchResults[1].Aspects.VirtualMachineSpecAspect
+	assert.Equal(t, "Standard_DS3_v2", workers.InstanceTemplateInstanceType)
+	assert.Equal(t, 2, *workers.MinSize)
+	assert.Equal(t, 8, *workers.MaxSize)
+	assert.Equal(t, 4, *workers.DesiredSize)
+	assert.Equal(t, 4, *workers.CurrentInstanceCount)
+	assert.Equal(t, "1686791152781839", workers.AccountID)
 }
